@@ -1,4 +1,4 @@
-# agent.lua
+# Agent.lua
 
 **Lightweight LLM agent framework for Lua 5.1 / LuaJIT / Pluto**
 
