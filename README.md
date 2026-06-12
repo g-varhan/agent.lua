@@ -8,6 +8,7 @@ IoT hardware, game engines, API gateways, and resource-constrained servers.
 ## Status
 
 ✅ **106/106 unit tests passing** (as of June 12, 2026)
+✅ **Ollama LLM integration verified** with qwen2.5:1.5b model
 
 Core functionality is complete and tested:
 - HTTP client with retries, cookies, UA rotation
@@ -16,6 +17,7 @@ Core functionality is complete and tested:
 - Agent loop with LLM integration (OpenAI, Anthropic, Ollama)
 - Memory management with sliding context window
 - Tool registry and dispatch
+- **NEW**: Full Ollama integration tested end-to-end with tool execution
 
 ---
 
@@ -356,6 +358,8 @@ Same logic, two entry points, maximum deployment reach.
 
 ## Running tests
 
+### Unit tests (no network)
+
 ```bash
 # From project root
 lua tests/test_webeye.lua
@@ -364,8 +368,27 @@ lua tests/test_webeye.lua
 luajit tests/test_webeye.lua
 ```
 
-No network calls are made during tests. HTTP is mocked via the replaceable
-`client._send` method.
+All 106 tests pass with HTTP mocked via the replaceable `client._send` method.
+
+### Integration test with Ollama
+
+Requires Ollama running locally (http://localhost:11434):
+
+```bash
+# Requires Ollama to be running with a model like qwen2.5:1.5b
+lua test_ollama_agent.lua
+```
+
+This test validates:
+- ✅ Ollama response parsing (native message format)
+- ✅ Tool call detection with self-closing XML tags
+- ✅ Tool execution and agent loop iteration
+- ✅ Memory management with real LLM interaction
+
+Test scenarios:
+1. Simple greeting (no tools)
+2. Math problem (uses `calculate` tool)
+3. Time query (uses `get_time` tool)
 
 ---
 
