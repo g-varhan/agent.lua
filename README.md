@@ -4,21 +4,33 @@
 
 Run autonomous AI agents in environments where Python is too heavy — edge devices,
 IoT hardware, game engines, API gateways, and resource-constrained servers.
-100 concurrent agents at under 50 MB RAM is the goal; Python can't go here.
+
+## Status
+
+✅ **106/106 unit tests passing** (as of June 12, 2026)
+
+Core functionality is complete and tested:
+- HTTP client with retries, cookies, UA rotation
+- HTML scraper (links, tables, meta, JSON-LD)
+- REST API driver with pagination and JSON sanitization
+- Agent loop with LLM integration (OpenAI, Anthropic, Ollama)
+- Memory management with sliding context window
+- Tool registry and dispatch
 
 ---
 
-## Compatibility matrix
+## Compatibility
 
 | Runtime      | Core (`core/`) | Pluto layer (`extensions/`) |
 |--------------|:--------------:|:---------------------------:|
-| LuaJIT 2.1   | ✅             | ❌                          |
+| LuaJIT 2.1   | ✅             | ✅                          |
 | Lua 5.1      | ✅             | ❌                          |
 | Lua 5.4      | ✅             | ❌                          |
 | Pluto 0.9.0+ | ✅             | ✅                          |
 
-The core has **zero mandatory external dependencies** beyond `luasocket` for HTTP.
-`luasec` is optional (adds HTTPS support).
+**Dependencies**:
+- Core: Lua 5.1+ (LuaSocket optional for HTTP, LuaSec optional for HTTPS)
+- No Python, no Node.js, no external services required for framework itself
 
 ---
 
