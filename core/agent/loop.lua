@@ -132,8 +132,20 @@ local function extract_text_from_response(data, provider)
     if type(content) == 'table' and content[1] then
       return content[1].text or content[1].content
     end
+  elseif provider == 'ollama' then
+    -- Ollama native format: {message: {content: "...", role: "assistant"}}
+    local message = data.message
+    if type(message) == 'table' then
+      return message.content
+    end
+    -- Fallback: check for OpenAI-compatible format (some Ollama endpoints)
+    local choices = data.choices
+    if type(choices) == 'table' and choices[1] then
+      local msg = choices[1].message or choices[1].delta or {}
+      return msg.content
+    end
   else
-    -- OpenAI-compatible
+    -- OpenAI-compatible (default)
     local choices = data.choices
     if type(choices) == 'table' and choices[1] then
       local msg = choices[1].message or choices[1].delta or {}
@@ -181,13 +193,34 @@ end
 
 -- Supported formats:
 --   XML:  <tool_call><name>foo</name><args>{"key":"val"}</args></tool_call>
+--   XML self-closing: <get_time/>, <get_time />, <calculate arg="5+3"/>
 --   JSON: ```json\n{"tool":"foo","args":{...}}\n```
 --   Bare: {"tool":"foo","args":{...}}
 
 function Agent:parse_tool_call(text)
   if type(text) ~= 'string' then return nil end
 
-  -- 1. XML style
+  -- 0. Self-closing XML tags (e.g., <get_time/> or <get_time /> or <tool name="foo"/>)
+  local self_close_name = text:match('<(%w+)%s*/%s*>')
+  if self_close_name then
+    return {name = self_close_name, args = {}}
+  end
+  
+  -- Also try <tool name="foo" arg="val"/>
+  local tool_tag_name = text:match('<tool%s+name%s*=%s*"([^"]+)"')
+  if tool_tag_name then
+    -- Try to parse attributes as args
+    local args = {}
+    local arg_pattern = '(%w+)%s*=%s*"([^"]*)"'
+    for key, val in text:gmatch(arg_pattern) do
+      if key ~= 'name' then
+        args[key] = val
+      end
+    end
+    return {name = tool_tag_name, args = args}
+  end
+
+  -- 1. XML style with name/args tags
   local name_xml = text:match('<name>%s*(.-)%s*</name>')
   local args_xml = text:match('<args>%s*(.-)</args>')
   if name_xml then
