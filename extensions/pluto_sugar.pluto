@@ -1,0 +1,225 @@
+-- agent.lua / extensions/pluto_sugar.pluto
+-- Pluto ergonomics layer over agent.lua core modules
+-- ⚠ Requires Pluto 0.9.0+ runtime. NOT compatible with LuaJIT or standard Lua.
+-- This file contains ZERO logic — it is purely syntactic sugar.
+
+local core = require("core")
+
+-- ── PlutoMemory ───────────────────────────────────────────────────────────────
+
+class PlutoMemory {
+    function __init(max_tokens)
+        self._inner = core.Memory.new(max_tokens or 6000)
+    end
+
+    function set_system(content)
+        self._inner:set_system(content)
+    end
+
+    function append(role, content)
+        self._inner:append(role, content)
+    end
+
+    function append_tool(tool_name, result)
+        self._inner:append_tool(tool_name, result)
+    end
+
+    function get_context()
+        return self._inner:get_context()
+    end
+
+    function token_count()
+        return self._inner:token_count()
+    end
+
+    function clear_history()
+        self._inner:clear_history()
+    end
+
+    function compress(summary)
+        self._inner:compress(summary)
+    end
+
+    function __tostring()
+        return $"PlutoMemory(~{self._inner:token_count()} tokens)"
+    end
+}
+
+-- ── PlutoTools ────────────────────────────────────────────────────────────────
+
+class PlutoTools {
+    function __init()
+        self._inner = core.ToolRegistry.new()
+    end
+
+    function register(name, description, arg_schema, fn)
+        self._inner:register(name, description, arg_schema, fn)
+    end
+
+    function unregister(name)
+        self._inner:unregister(name)
+    end
+
+    function dispatch(name, args)
+        return self._inner:dispatch(name, args)
+    end
+
+    function describe_all()
+        return self._inner:describe_all()
+    end
+
+    function has(name)
+        return self._inner:has(name)
+    end
+
+    function with_web_tools(webeye_mod)
+        core.ToolRegistry.register_builtins(self._inner, webeye_mod or core.Webeye)
+        return self  -- fluent
+    end
+
+    function __tostring()
+        return "PlutoTools(registry)"
+    end
+}
+
+-- ── PlutoAgent ────────────────────────────────────────────────────────────────
+
+class PlutoAgent {
+    function __init(llm_config, tools, memory)
+        -- accept either Pluto wrapper or raw core objects
+        local raw_tools  = tools  and (tools._inner  or tools)  or nil
+        local raw_memory = memory and (memory._inner or memory) or nil
+        self._inner = core.Agent.new(llm_config or {}, raw_tools, raw_memory)
+    end
+
+    function run(task)
+        local answer, trace = self._inner:run(task)
+        return answer, trace
+    end
+
+    function query(prompt)
+        return self._inner:query(prompt)
+    end
+
+    function call_llm(messages)
+        return self._inner:call_llm(messages)
+    end
+
+    function set_verbose(on)
+        self._inner.verbose = on == nil and true or on
+        return self  -- fluent
+    end
+
+    function set_max_iterations(n)
+        self._inner.max_iterations = n
+        return self  -- fluent
+    end
+
+    function __tostring()
+        local cfg = self._inner.llm
+        return $"PlutoAgent({cfg.provider}/{cfg.model})"
+    end
+}
+
+-- ── PlutoWebeye ───────────────────────────────────────────────────────────────
+
+class PlutoWebeye {
+    function __init(client_opts)
+        self._client = core.Webeye.new_client(client_opts or {})
+        self._scraper = core.Webeye.Scraper
+    end
+
+    function get(url, headers)
+        return self._client:get(url, headers)
+    end
+
+    function post(url, body, headers)
+        return self._client:post(url, body, headers)
+    end
+
+    function fetch_text(url)
+        local ok, res = self._client:get(url)
+        if not ok then return nil, res end
+        return core.Webeye.extract_text(res.body or ""), nil
+    end
+
+    function fetch_links(url)
+        local ok, res = self._client:get(url)
+        if not ok then return nil, res end
+        return core.Webeye.extract_links(res.body or "", url), nil
+    end
+
+    function fetch_meta(url)
+        local ok, res = self._client:get(url)
+        if not ok then return nil, res end
+        return core.Webeye.extract_meta(res.body or ""), nil
+    end
+
+    function pool(requests, concurrency)
+        return self._client:pool_dispatch(requests, concurrency)
+    end
+
+    function __tostring()
+        return "PlutoWebeye(client)"
+    end
+}
+
+-- ── PlutoApi ──────────────────────────────────────────────────────────────────
+
+class PlutoApi {
+    function __init(base_url, auth_config, client_opts)
+        self._inner = core.Webeye.new_api(base_url, auth_config, client_opts)
+    end
+
+    function fetch(endpoint, params)
+        return self._inner:fetch(endpoint, params)
+    end
+
+    function post(endpoint, payload, params)
+        return self._inner:post(endpoint, payload, params)
+    end
+
+    function put(endpoint, payload, params)
+        return self._inner:put(endpoint, payload, params)
+    end
+
+    function delete(endpoint, params)
+        return self._inner:delete(endpoint, params)
+    end
+
+    function paginate(endpoint, params, options)
+        return self._inner:paginate(endpoint, params, options)
+    end
+
+    function __tostring()
+        return $"PlutoApi({self._inner.base_url})"
+    end
+}
+
+-- ── Module export ─────────────────────────────────────────────────────────────
+
+---Convenience factory: create a fully-configured PlutoAgent in one call.
+---@param llm_config table
+---@param opts table {include_web_tools, max_memory_tokens, verbose}
+local function new_agent(llm_config, opts)
+    opts = opts or {}
+    local memory = new PlutoMemory(opts.max_memory_tokens)
+    local tools  = new PlutoTools()
+    if opts.include_web_tools ~= false then
+        tools:with_web_tools()
+    end
+    local agent = new PlutoAgent(llm_config, tools, memory)
+    if opts.verbose then agent:set_verbose(true) end
+    return agent
+end
+
+return {
+    Agent    = PlutoAgent,
+    Memory   = PlutoMemory,
+    Tools    = PlutoTools,
+    Webeye   = PlutoWebeye,
+    Api      = PlutoApi,
+    new      = new_agent,
+    -- passthrough raw core for escape hatch
+    core     = core,
+}

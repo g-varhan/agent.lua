@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(lua tests/test_webeye.lua)",
+      "Bash(apt-get update *)",
+      "Bash(apt-get install *)",
+      "Bash(pacman -Syu --noconfirm lua-socket)"
+    ]
+  }
+}

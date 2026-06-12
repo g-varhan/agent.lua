@@ -1,0 +1,10 @@
+-- Webeye - Intensive Utility Library for Autonomous AI Agents
+-- A lightweight, high-performance execution environment for web interactions
+-- Built with Pluto (Lua 5.4+ superset) for extreme resource efficiency
+
+-- Export the main components of the Webeye library
+return {
+    Client = require("webeye.client"),
+    Scraper = require("webeye.scraper"),
+    APIGrabber = require("webeye.api_grabber")
+}
