@@ -1,0 +1,3 @@
+.openclaude/
+tests/
+test_ollama.lua
