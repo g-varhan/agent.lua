@@ -138,6 +138,90 @@ function ToolRegistry:describe_openai()
   return tools
 end
 
+-- ── Helper Functions ─────────────────────────────────────────────────────────────
+-- Path validation to prevent directory traversal
+local function is_safe_path(path)
+  if not path or type(path) ~= 'string' then return false end
+  -- Block obvious traversal attempts
+  if path:match('%.%.') or path:match('^%/') then
+    return false
+  end
+  return true
+end
+
+-- Safely read file contents with size limit
+local MAX_FILE_READ = 1000000  -- 1 MB limit
+local function safe_read_file(path, max_bytes)
+  if not is_safe_path(path) then
+    return nil, 'error: unsafe path (traversal not allowed)'
+  end
+  max_bytes = max_bytes or MAX_FILE_READ
+  
+  local f = io.open(path, 'r')
+  if not f then return nil, 'error: cannot open file' end
+  
+  -- Check file size before reading
+  f:seek('end')
+  local size = f:seek()
+  f:seek('set')
+  
+  if size > max_bytes then
+    f:close()
+    return nil, 'error: file too large (>' .. max_bytes .. ' bytes)'
+  end
+  
+  local content = f:read('*a')
+  f:close()
+  
+  if not content then
+    return nil, 'error: unable to read file'
+  end
+  
+  return content
+end
+
+-- Validate tool arguments against schema
+local function validate_args(args, schema)
+  args = args or {}
+  local validated = {}
+  local errors = {}
+  
+  for _, arg_spec in ipairs(schema or {}) do
+    local name = arg_spec.name
+    local value = args[name] or args[1]  -- support positional args
+    
+    -- Handle required arguments
+    if arg_spec.required and not value then
+      table.insert(errors, 'missing required argument: ' .. name)
+      goto continue
+    end
+    
+    -- Type check if provided
+    if value and arg_spec.type then
+      if arg_spec.type == 'string' and type(value) ~= 'string' then
+        value = tostring(value)
+      elseif arg_spec.type == 'number' and type(value) ~= 'number' then
+        value = tonumber(value)
+        if not value then
+          table.insert(errors, 'invalid number for argument: ' .. name)
+          goto continue
+        end
+      end
+    end
+    
+    if value then
+      validated[name] = value
+    end
+    ::continue::
+  end
+  
+  if #errors > 0 then
+    return nil, table.concat(errors, '; ')
+  end
+  
+  return validated
+end
+
 -- ── Built-in utility tools ────────────────────────────────────────────────────
 
 ---Register the standard built-in tools onto a registry.
@@ -152,14 +236,27 @@ function ToolRegistry.register_builtins(registry, webeye_module)
     {{name='expression', type='string', required=true, description='Math expression, e.g. "2 + 2 * 10"'}},
     function(args)
       local expr = tostring(args.expression or args[1] or '')
+      if expr == '' then
+        return 'error: no expression provided'
+      end
       -- safe eval: only allow numbers and math operators
       if expr:match('[^%d%s%+%-%*/%%%(%)%.%^]') then
         return 'error: expression contains disallowed characters'
+      end
+      -- Limit expression length to prevent stack exhaustion
+      if #expr > 1000 then
+        return 'error: expression too long'
       end
       local fn, err = load('return ' .. expr)
       if not fn then return 'error: ' .. tostring(err) end
       local ok, result = pcall(fn)
       if not ok then return 'error: ' .. tostring(result) end
+      -- Handle special number cases
+      if result ~= result then  -- NaN
+        return 'error: undefined result (NaN)'
+      elseif result == math.huge or result == -math.huge then
+        return 'error: result is infinity'
+      end
       return tostring(result)
     end
   )
@@ -171,6 +268,160 @@ function ToolRegistry.register_builtins(registry, webeye_module)
     {},
     function(_)
       return os.date('!%Y-%m-%dT%H:%M:%SZ')
+    end
+  )
+
+  -- read file
+  registry:register(
+    'read_file',
+    'Read the contents of a file. Returns file contents as string.',
+    {{name='path', type='string', required=true, description='File path to read (relative, no traversal)'}},
+    function(args)
+      local path = tostring(args.path or args[1] or '')
+      if path == '' then return 'error: no path provided' end
+      local content, err = safe_read_file(path)
+      if not content then return err end
+      return content
+    end
+  )
+
+  -- list directory
+  registry:register(
+    'list_dir',
+    'List contents of a directory. Returns JSON array of filenames.',
+    {{name='path', type='string', required=false, description='Directory path (default: current)'}},
+    function(args)
+      local path = tostring(args.path or args[1] or '.')
+      if path == '' then path = '.' end
+      if not is_safe_path(path) then return 'error: unsafe path' end
+
+      local function ends_with(str, ending)
+        return ending == '' or str:sub(-#ending) == ending
+      end
+
+      local files = {}
+      local max_files = 500  -- limit to prevent overwhelming output
+      local pcall_result, popen = pcall(io.popen, 'ls -pa '..string.format('%q', path)..' 2>/dev/null | head -'..max_files)
+      if not pcall_result or not popen then
+        return 'error: unable to list directory'
+      end
+
+      for filename in popen:lines() do
+        if filename ~= '' and not ends_with(filename, '/') then  -- Filter out directories and empty lines
+          files[#files+1] = filename
+        end
+      end
+      popen:close()
+
+      if #files == 0 then
+        return 'error: directory not found or empty'
+      end
+
+      local json = require('core.vendor.json')
+      return json.encode(files)
+    end
+  )
+
+  -- search files
+  registry:register(
+    'search_files',
+    'Search for files by name pattern (shell glob, e.g. \"*.lua\"). Returns JSON array of matching paths.',
+    {
+      {name='query', type='string', required=true, description='Search pattern (shell glob, e.g. \"*.lua\")'},
+      {name='path', type='string', required=false, description='Directory to search (default: current)'}
+    },
+    function(args)
+      local query = tostring(args.query or args[1] or '')
+      local path = tostring(args.path or args[2] or '.')
+      if query == '' then return 'error: no search query provided' end
+      if path == '' then path = '.' end
+      if not is_safe_path(path) then return 'error: unsafe path' end
+      -- Prevent glob injection with excessive wildcards
+      if query:gsub('[*?]', ''):len() == 0 or query:len() > 500 then
+        return 'error: invalid search pattern'
+      end
+
+      local matches = {}
+      local max_results = 100  -- limit results to prevent overwhelming output
+      local pcall_result, popen = pcall(io.popen, 'find '..string.format('%q', path)..' -type f -name '..string.format('%q', '*'..query..'*')..' 2>/dev/null | head -'..max_results)
+      if not pcall_result or not popen then
+        return 'error: unable to search files'
+      end
+
+      for line in popen:lines() do
+        if line ~= '' then
+          matches[#matches+1] = line
+        end
+      end
+      popen:close()
+
+      local json = require('core.vendor.json')
+      local result = json.encode(matches)
+      -- Truncate result if it gets too large
+      if #result > 50000 then
+        matches = {warning = 'results truncated (too many files)', count = #matches}
+        result = json.encode(matches)
+      end
+      return #matches > 0 and result or '[]'
+    end
+  )
+
+  -- json parse
+  registry:register(
+    'json_parse',
+    'Parse a JSON string and return the result as JSON-encoded string.',
+    {{name='text', type='string', required=true, description='JSON string to parse'}},
+    function(args)
+      local text = tostring(args.text or args[1] or '')
+      if text == '' then return 'error: no JSON text provided' end
+      -- Limit input size
+      if #text > 1000000 then
+        return 'error: JSON input too large (>1MB)'
+      end
+      local json = require('core.vendor.json')
+      local result, err = json.decode_safe(text)
+      if not result then return 'error: invalid JSON - '..tostring(err) end
+      local encoded = json.encode(result)
+      -- Truncate output if needed
+      if #encoded > 50000 then
+        return 'error: JSON output too large (>50KB)'
+      end
+      return encoded
+    end
+  )
+
+  -- git status
+  registry:register(
+    'git_status',
+    'Get git repository status. Returns JSON-encoded status information.',
+    {},
+    function(args)
+      local pcall_result, popen = pcall(io.popen, 'git status --porcelain 2>/dev/null')
+      if not pcall_result or not popen then
+        return 'error: not a git repository or git not available'
+      end
+
+      local status = {}
+      for line in popen:lines() do
+        if line ~= '' then
+          status[#status+1] = line
+        end
+      end
+      popen:close()
+
+      if #status == 0 then
+        local json = require('core.vendor.json')
+        return json.encode({status = 'clean', files = {}})
+      end
+
+      local files = {}
+      for _, line in ipairs(status) do
+        local x, y, filepath = line:sub(1,1), line:sub(2,2), line:sub(4)
+        files[#files+1] = {index=x, worktree=y, path=filepath}
+      end
+
+      local json = require('core.vendor.json')
+      return json.encode({status = 'has_changes', files = files})
     end
   )
 

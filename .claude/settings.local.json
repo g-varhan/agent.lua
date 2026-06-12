@@ -4,7 +4,15 @@
       "Bash(lua tests/test_webeye.lua)",
       "Bash(apt-get update *)",
       "Bash(apt-get install *)",
-      "Bash(pacman -Syu --noconfirm lua-socket)"
+      "Bash(pacman -Syu --noconfirm lua-socket)",
+      "Bash(lua -c \"package.path='./?.lua;./?/init.lua;'..package.path; local tr = require\\('core.agent.tools'\\); local reg = tr.new\\(\\); tr.register_builtins\\(reg\\); print\\('Tools registered:'\\); for i, name in ipairs\\(reg._order\\) do print\\('- ' .. name\\) end\")",
+      "Bash(lua -e \"package.path='./?.lua;./?/init.lua;'..package.path; local tr = require\\('core.agent.tools'\\); local reg = tr.new\\(\\); tr.register_builtins\\(reg\\); print\\('Tools registered:'\\); for i, name in ipairs\\(reg._order\\) do print\\('- ' .. name\\) end\")",
+      "Bash(lua -e ' *)",
+      "Bash(sed -i '263s/.*/      local pcall_result, popen = pcall\\(io.popen, '\\\\''find '\\\\''..string.format\\('\\\\''%q'\\\\''\\\\, path\\)..\\\\'\\\\'' -type f -name '\\\\''..string.format\\('\\\\''%q'\\\\''\\\\, '\\\\''*'\\\\''..query..\\\\'\\\\''*'\\\\''\\)..\\\\' 2>\\\\/dev\\\\/null'\\\\''\\)/ core/agent/tools.lua)",
+      "Bash(luac -p core/agent/tools.lua)"
+    ],
+    "additionalDirectories": [
+      "/dev/null\\)/ core/agent"
     ]
   }
 }

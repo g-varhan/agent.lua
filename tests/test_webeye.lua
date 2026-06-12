@@ -445,7 +445,46 @@ suite('Agent run loop (mock LLM)', function()
   check('returns fallback message',  type(answer2) == 'string')
 end)
 
--- ── Results ───────────────────────────────────────────────────────────────────
+-- ── Suite 16: Tool hardening and edge cases ────────────────────────────────────
+
+suite('Tool hardening', function()
+  local reg = ToolRegistry.new()
+  ToolRegistry.register_builtins(reg)
+
+  -- test calculate with edge cases
+  local ok1, res1 = reg:dispatch('calculate', {expression = ''})
+  check('calculate empty expr returns error', not ok1 or res1:find('error') ~= nil)
+
+  local ok2, res2 = reg:dispatch('calculate', {expression = 'math.huge + 1'})
+  check('calculate handles infinity', not ok2 or res2:find('error') ~= nil)
+
+  local ok3, res3 = reg:dispatch('calculate', {expression = string.rep('1+', 600)})
+  check('calculate expression length limit', not ok3 or res3:find('error') ~= nil)
+
+  -- test json_parse with edge cases
+  local ok4, res4 = reg:dispatch('json_parse', {text = ''})
+  check('json_parse empty input returns error', not ok4 or res4:find('error') ~= nil)
+
+  local ok5, res5 = reg:dispatch('json_parse', {text = 'not json'})
+  check('json_parse invalid json returns error', not ok5 or res5:find('error') ~= nil)
+
+  local ok6, res6 = reg:dispatch('json_parse', {text = '{"valid": "json"}'})
+  check('json_parse valid json succeeds', ok6 and res6:find('valid') ~= nil)
+
+  -- test search_files with validation
+  local ok7, res7 = reg:dispatch('search_files', {query = ''})
+  check('search_files empty query returns error', not ok7 or res7:find('error') ~= nil)
+
+  local ok8, res8 = reg:dispatch('search_files', {query = '*.lua', path = '.'})
+  check('search_files valid query succeeds', ok8 and res8:sub(1, 1) == '[')  -- Returns JSON array
+
+  -- test read_file with safety
+  local ok9, res9 = reg:dispatch('read_file', {path = ''})
+  check('read_file empty path returns error', not ok9 or res9:find('error') ~= nil)
+
+  local ok10, res10 = reg:dispatch('read_file', {path = '../../../etc/passwd'})
+  check('read_file traversal blocked', not ok10 or res10:find('unsafe') ~= nil)
+end)
 
 io.write('\n' .. string.rep('─', 50) .. '\n')
 io.write(string.format('Results: %d passed, %d failed\n', PASS, FAIL))
