@@ -9,6 +9,17 @@ local Agent = require('core.agent.loop')
 local Memory = require('core.agent.memory')
 local ToolRegistry = require('core.agent.tools')
 
+-- Helper to print trace
+local function print_trace(trace)
+  for i, step in ipairs(trace) do
+    if step.type == 'tool' then
+      print('  [Step ' .. i .. '] Tool: ' .. step.name .. ' → ' .. tostring(step.result):sub(1,50))
+    elseif step.type == 'llm' then
+      print('  [Step ' .. i .. '] LLM: ' .. tostring(step.content):sub(1,60) .. '...')
+    end
+  end
+end
+
 -- Create tools
 local tools = ToolRegistry.new()
 
@@ -49,6 +60,7 @@ print('────────────────────────�
 local answer1, trace1 = agent:run('Say hello and tell me your name in one sentence.')
 print('Answer:', answer1)
 print('Steps:', #trace1)
+print_trace(trace1)
 
 -- Test 2: Math question (may use calculator tool)
 print('\n✓ Test 2: Math problem')
@@ -65,11 +77,7 @@ agent2.max_iterations = 5
 local answer2, trace2 = agent2:run('What is 12 multiplied by 8? Show your work.')
 print('Answer:', answer2)
 print('Steps:', #trace2)
-for i, step in ipairs(trace2) do
-  if step.type == 'tool' then
-    print('  [Step ' .. i .. '] Tool: ' .. step.name .. ' → ' .. tostring(step.result):sub(1,50))
-  end
-end
+print_trace(trace2)
 
 -- Test 3: Current time query
 print('\n✓ Test 3: Time query')
@@ -86,10 +94,6 @@ agent3.max_iterations = 5
 local answer3, trace3 = agent3:run('What is the current time?')
 print('Answer:', answer3)
 print('Steps:', #trace3)
-for i, step in ipairs(trace3) do
-  if step.type == 'tool' then
-    print('  [Step ' .. i .. '] Tool: ' .. step.name .. ' → ' .. tostring(step.result):sub(1,50))
-  end
-end
+print_trace(trace3)
 
 print('\n✅ All Ollama tests completed successfully!')

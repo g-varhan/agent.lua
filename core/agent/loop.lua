@@ -195,7 +195,8 @@ end
 --   XML:  <tool_call><name>foo</name><args>{"key":"val"}</args></tool_call>
 --   XML self-closing: <get_time/>, <get_time />, <calculate arg="5+3"/>
 --   JSON: ```json\n{"tool":"foo","args":{...}}\n```
---   Bare: {"tool":"foo","args":{...}}
+--   JSON: ```json\n{"tool_name":"foo",...}\n```
+--   Bare: {"tool":"foo","args":{...}} or {"tool_name":"foo",...}
 
 function Agent:parse_tool_call(text)
   if type(text) ~= 'string' then return nil end
@@ -237,20 +238,30 @@ function Agent:parse_tool_call(text)
                   or text:match('```%s*(.-)%s*```')
   if json_block then
     local decoded = json.decode_safe(json_block)
-    if type(decoded) == 'table' and decoded.tool then
-      return {name = decoded.tool, args = decoded.args or {}}
-    end
-    if type(decoded) == 'table' and decoded.name then
-      return {name = decoded.name, args = decoded.args or decoded.arguments or {}}
+    if type(decoded) == 'table' then
+      if decoded.tool then
+        return {name = decoded.tool, args = decoded.args or {}}
+      elseif decoded.tool_name then
+        return {name = decoded.tool_name, args = decoded.args or decoded.parameters or {}}
+      elseif decoded.name then
+        return {name = decoded.name, args = decoded.args or decoded.arguments or {}}
+      end
     end
   end
 
-  -- 3. Bare JSON object in response
-  local bare = text:match('{.-"tool"%s*:%s*"([^"]+)".-}')
-  if bare then
-    local decoded = json.decode_safe(text:match('{.-}') or '')
-    if type(decoded) == 'table' and decoded.tool then
-      return {name = decoded.tool, args = decoded.args or {}}
+  -- 3. Bare JSON object in response (try multiple key variations)
+  -- Try to extract any JSON-like object from response
+  local json_match = text:match('{[^{}]*}')
+  if json_match then
+    local decoded = json.decode_safe(json_match)
+    if type(decoded) == 'table' then
+      if decoded.tool then
+        return {name = decoded.tool, args = decoded.args or {}}
+      elseif decoded.tool_name then
+        return {name = decoded.tool_name, args = decoded.args or decoded.parameters or {}}
+      elseif decoded.name then
+        return {name = decoded.name, args = decoded.args or decoded.arguments or {}}
+      end
     end
   end
 
