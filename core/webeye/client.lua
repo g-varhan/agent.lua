@@ -213,10 +213,15 @@ function WebyeClient:pool_dispatch(requests, concurrency)
   concurrency = concurrency or 10
   local results = {}
   local total   = #requests
-  local done    = 0
-  local started = 0
+  if total == 0 then return results end
 
-  -- Create coroutine for each request
+  -- Pending queue of indices
+  local pending = {}
+  for i = 1, total do
+    pending[i] = i
+  end
+
+  -- Create all coroutines upfront
   local coros = {}
   for i, req in ipairs(requests) do
     coros[i] = coroutine.create(function()
@@ -226,36 +231,57 @@ function WebyeClient:pool_dispatch(requests, concurrency)
     end)
   end
 
-  -- Run up to concurrency at a time
+  -- Maintain an active queue capped at concurrency
   local active = {}
-
   local function fill_active()
-    while #active < concurrency and started < total do
-      started = started + 1
-      active[#active+1] = coros[started]
+    while #active < concurrency and #pending > 0 do
+      local idx = table.remove(pending, 1)
+      active[#active+1] = { idx = idx, co = coros[idx] }
     end
   end
 
   fill_active()
 
-  while done < total do
+  -- Resume each active coroutine once per outer loop tick
+  while #active > 0 do
     local next_active = {}
-    for _, co in ipairs(active) do
-      if coroutine.status(co) ~= 'dead' then
-        local ok_co, idx, req_ok, res = coroutine.resume(co)
-        if ok_co and idx then
-          results[idx] = {ok = req_ok, result = res}
-          done = done + 1
-          -- don't re-add finished coroutine
+    for _, item in ipairs(active) do
+      local co = item.co
+      local idx = item.idx
+      
+      local ok_co, yielded_idx, req_ok, res = coroutine.resume(co)
+      if not ok_co then
+        -- Coroutine crashed
+        results[idx] = {ok = false, result = tostring(yielded_idx or "coroutine crashed")}
+        fill_active() -- try to pull next to fill space
+      else
+        if yielded_idx then
+          results[yielded_idx] = {ok = req_ok, result = res}
+          -- done, do not reschedule this coroutine
         else
-          next_active[#next_active+1] = co
+          -- If it did not yield results but is dead, finalize the results index
+          if coroutine.status(co) == 'dead' then
+            if not results[idx] then
+              results[idx] = {ok = false, result = "coroutine exited without yielding results"}
+            end
+          else
+            -- Still active (yielded intermediate state), keep it
+            next_active[#next_active+1] = item
+          end
         end
       end
     end
+    
+    -- Re-populate active with new coroutines up to concurrency limit
     active = next_active
     fill_active()
-    -- yield control occasionally when running inside a coroutine-aware scheduler
-    -- avoid calling coroutine.yield() unconditionally to prevent "yield from outside coroutine" errors
+  end
+
+  -- Guarantee: #results == #requests always
+  for i = 1, total do
+    if not results[i] then
+      results[i] = {ok = false, result = "request was not completed"}
+    end
   end
 
   return results

@@ -258,24 +258,35 @@ suite('WebyeClient.pool_dispatch', function()
   local call_count = 0
   client._send = function(self_c, method, url, headers, body)
     call_count = call_count + 1
-    -- simulate different statuses
     local status = (url:find('fail')) and 500 or 200
-    return {status = status, headers = {}, body = '{"ok":true}'}
+    return {status = status, headers = {}, body = '{"url":"' .. url .. '"}'}
   end
-  -- disable retry sleep in tests by removing the retry wait
   client.max_retries = 1
 
   local requests = {
     {url = 'http://example.com/a', method = 'GET'},
     {url = 'http://example.com/b', method = 'GET'},
     {url = 'http://example.com/c', method = 'GET'},
+    {url = 'http://example.com/d', method = 'GET'},
+    {url = 'http://example.com/e', method = 'GET'},
+    {url = 'http://example.com/f', method = 'GET'},
   }
 
   local results = client:pool_dispatch(requests, 2)
 
-  check('returns array of same length', #results == 3)
+  check('returns array of same length', #results == 6)
   check('each result has ok field',     type(results[1]) == 'table' and results[1].ok ~= nil)
-  check('at least one success',         results[1].ok == true or results[2].ok == true)
+  
+  -- Verify that result[i] corresponds to request[i]
+  local order_ok = true
+  for i, req in ipairs(requests) do
+    local res = results[i]
+    if not res or not res.result or not res.result.body or not res.result.body:find(req.url, 1, true) then
+      order_ok = false
+    end
+  end
+  check('pool ordering is preserved', order_ok)
+  check('processed all 6 requests', call_count == 6)
 end)
 
 -- ── Suite 12: Memory ─────────────────────────────────────────────────────────
